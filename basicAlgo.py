@@ -23,10 +23,10 @@ def fitness(ind, distanceMatrix):
 
 @jit()
 def fitnessPop(population, distanceMatrix):
-	fitVals = np.zeros((population.shape[0], 2))
+	fitVals = np.zeros(population.shape[0])
 
 	for idx in range(population.shape[0]):
-		fitVals[idx] = fitness(population[idx], distanceMatrix)
+		fitVals[idx] = fitness(population[idx], distanceMatrix)[0]
 
 	return fitVals
 
@@ -47,10 +47,10 @@ class r0948769:
 
 	def __init__(self):
 		self.reporter = Reporter.Reporter(self.__class__.__name__)
-		self.popNum = 10 # this is later multiplied by sqrt(N), where N is total number of cities
-		self.mutProb = 0.2
-		self.kTournament = 3
-		self.genLimit = 100
+		self.popNum = 1 # this is later multiplied by sqrt(N), where N is total number of cities
+		self.mutProb = 0.35
+		self.kTournament = 5
+		self.genLimit = 300
 
 	def optimize(self, filename):
 		# Read distance matrix from file.
@@ -155,7 +155,7 @@ class r0948769:
 			mutation(popAndOff)
 			population = elimination(popAndOff)
 
-			fitVals = fitnessPop(population, distanceMatrix)[0]
+			fitVals = fitnessPop(population, distanceMatrix)
 			idxSorted = np.argsort(fitVals)
 
 			meanObjective = np.mean(fitVals)
