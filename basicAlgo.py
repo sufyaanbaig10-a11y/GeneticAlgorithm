@@ -1,10 +1,25 @@
+import time
+
 import Reporter
 import numpy as np
 import math
 from numba import jit
 
 @jit()
+def contains(arr, value):
+	for i in arr:
+		if i == value:
+			return True
+	return False
+
+@jit()
 def fitness(ind, distanceMatrix):
+	"""Objective function of the TSP, contains the #infinities and the total distance of the tour (w/o the infinities)
+
+	:param ind: The individual whose fitness score is calculated
+	:param distanceMatrix: Asymmetric matrix whose (i,j) element contains the length of the vertex from city i to city j, can be np.inf
+	:return: A 2D-array containing the number of infinities and the total distance of the tour
+	"""
 	if distanceMatrix[ind[-1], ind[0]] != np.inf:
 		distance = distanceMatrix[ind[-1], ind[0]]
 		infinities = 0
@@ -31,8 +46,18 @@ def fitnessPop(population, distanceMatrix):
 	return fitVals
 
 @jit()
-def initialization(popNum, numCities):
-	np.random.seed(0)
+def initRandom(popNum, numCities):
+	"""Generates a random population for the TSP containing #popNum of individuals
+
+	Invariants: popNum, numCities
+
+	Creates: Population, which is randomly created and is utilized to kickstart the EA
+
+	:param popNum: The number of individual in the randomly created population
+	:param numCities: The number of cities in our TSP
+	:return: Returns a random 2D-array containing random individuals for the TSP
+	"""
+	# np.random.seed(seed=0)
 	population = np.empty((popNum, numCities), dtype=np.uint16)
 
 	arr = np.arange(numCities, dtype=np.uint16)
@@ -43,48 +68,221 @@ def initialization(popNum, numCities):
 		population[i] = arr
 	return population
 
-class r0948769:
+@jit()
+def initGreedy(popNum, distanceMatrix):
+	""" Initialization algorithm using a greedy step to introduce some "high quality individuals"
 
-	def __init__(self):
+	Creates: population
+
+	:param popNum: The number of individuals created using a greedy step
+	:param distanceMatrix: Used to calculate the greedy step for all tours
+	:return: Returns a population of individuals created by a greedy algorithm
+	"""
+
+	# np.random.seed(seed=0)
+	numCities = distanceMatrix.shape[0]
+	population = np.empty(shape=(popNum, numCities), dtype=np.uint16)
+	for idx in range(population.shape[0]):
+		for idxTour in range(numCities):
+			if idxTour == 0:
+				population[idx, idxTour] = np.random.randint(low=0, high=numCities)
+			else:
+				verticesArr = distanceMatrix[population[idx, idxTour-1], :]
+				idxSortedVertices = np.argsort(verticesArr)
+
+				for city in idxSortedVertices:
+					if not contains(population[idx, :idxTour], city):
+						population[idx, idxTour] = city
+						break
+
+	# normalize generated tours/individuals, by rolling them such that city 0 is at index 0
+	for tour in population:
+		if tour[0] != 0:
+
+			idxZero = 0
+			for city in tour:
+				if city == 0:
+					break
+				idxZero += 1
+
+			tour = np.roll(tour, -idxZero)
+
+	return population
+
+@jit()
+def initialization(totPopNum, pGreedy, distanceMatrix):
+	"""Initializes the population using the given proportions of pGreedy and pRandom.
+	   !!Care should be taken such that pGreedy and pRandom give whole numbers when multiplied to popNum!!"""
+
+	population = np.empty(shape=(totPopNum, distanceMatrix.shape[0]), dtype=np.uint16)
+
+	numPopGreedy = int(pGreedy*totPopNum)
+	numPopRandom = totPopNum - numPopGreedy
+
+	population[:numPopGreedy] = initGreedy(numPopGreedy, distanceMatrix)
+	population[numPopGreedy:] = initRandom(numPopRandom, distanceMatrix.shape[0])
+
+	return population
+
+@jit()
+def selection(population, kTournament, distanceMatrix):
+	""" Selection operator that uses k-Tournament to choose the parents from the population.
+		In total there are #self.pop, k-Tournaments held
+
+	Creates: Parents | 2D-array containing the individuals selected for procreation
+
+	Invariants: population, kTournament, distanceMatrix
+
+	:param population: contains population PRE MUTATION
+	:param kTournament: determines the number of participants in each tournament that is held to choose a parent
+	:param distanceMatrix: the (i,j) value contains the length of the vertex going from city i to city j
+	:return: The selected parents (can contain duplicates) that are used to create the offspring
+	"""
+	# np.random.seed(seed=0)
+	numParents = population.shape[0]
+	parents = np.empty((numParents, population.shape[1]), dtype=np.uint16)
+	fitVals = np.zeros((population.shape[0], 2))
+	for idx in range(population.shape[0]):
+		fitVals[idx] = fitness(population[idx], distanceMatrix)
+
+	for k in range(numParents):
+		tournament = np.random.randint(0, population.shape[0], size=kTournament)
+
+		idxWinner = tournament[0]
+		for i in tournament[1:]:
+			if fitVals[idxWinner][1] > fitVals[i][1]:
+				idxWinner = i
+			elif fitVals[idxWinner][1] == fitVals[i][1]:
+				if fitVals[idxWinner][0] > fitVals[i][0]:
+					idxWinner = i
+
+		parents[k] = population[idxWinner]
+
+	return parents, fitVals
+
+@jit()
+def orderCrossover(p1, p2):
+	"""
+	Helper function of recomb1, performs the Order Crossover with only one crossover index chosen at random
+
+	Invariants: p1, p2
+
+	Creates: child which is a new individual containing the genetic material of p1 and p2
+
+	:param p1: Parent 1
+	:param p2: Parent 2
+	:return: Returns a child created using the Order Crossover Operator on p1 and p2
+	"""
+
+	child = np.empty(p1.shape[0], dtype=np.uint16)
+	crossover = np.random.randint(low=1, high=p1.shape[0])
+
+	citiesInserted = np.zeros(shape=p1.shape[0], dtype=np.bool_)
+
+	child[:crossover] = p1[:crossover]
+	citiesInserted[p1[:crossover]] = True
+
+	p2 = np.roll(p2, -crossover)
+
+	idxChild = 0
+	for city in p2:
+		if not citiesInserted[city]:
+			child[crossover + idxChild] = city
+			idxChild += 1
+
+	return child
+
+@jit()
+def mutation(population, mutProb, fitVals, distanceMatrix):
+	""" Performs mutation to the population (excluding the best individual) where chance of mutating an individual equals mutProb.
+		Has a diversity promotion function as well when (meanPop - bestFitVal)/meanPop < convergenceLimit:
+			1. Kicks up the mutation probability
+			2. Introduces the scramble mutation operator that also
+
+	Mutates: (population, fitVals)
+
+	Invariant: (distanceMatrix, mutProb) """
+	# np.random.seed(seed=0)
+	popMean = np.mean(fitVals[:, 0])
+	fitDist = fitVals[:, 0]
+	idxSorted = np.argsort(fitDist)
+	bestFitVal = fitDist[idxSorted[0]]
+
+	antiConvergence = False
+	if (popMean - bestFitVal) / popMean < 0.03:
+		AntiConvergence = True
+		mutProb = 0.90
+
+	idx = 0
+	for ind in population:
+		randVar = np.random.random()
+		if randVar <= mutProb and idx != idxSorted[0]:
+			a, b = np.random.randint(low=1, high=population.shape[1], size=2)
+			if a > b:
+				a, b = b, a
+			ind[a:b + 1] = ind[a:b + 1][::-1]
+
+			if randVar < mutProb/8:
+				np.random.shuffle(ind)
+
+			if idx < fitVals.shape[0]:
+				fitVals[idx] = fitness(ind, distanceMatrix)
+		idx += 1
+	return None
+
+class r0948769:
+	""" Class that contains the method optimize() containing the genetic algorithm.
+		It uses the class Reporter to report and log statistics of each run to a .csv file
+		After a hard constraint of 300seconds, the genetic algorithm is forced to stop"""
+
+	def __init__(self, popNum=1, mutProb=0.5, kTournament=3, genLimit=100):
 		self.reporter = Reporter.Reporter(self.__class__.__name__)
-		self.popNum = 1 # this is later multiplied by sqrt(N), where N is total number of cities
-		self.mutProb = 0.35
-		self.kTournament = 5
-		self.genLimit = 300
+
+		self.popNum = popNum # this is later multiplied by sqrt(N), where N is total number of cities
+		self.numOffspring = 1 # this is later multiplied by self.popNum
+		self.pGreedy = 0.05 # pRandom is calculated using the constraint pGreedy + pRandom = 1
+
+		self.mutProb = mutProb
+		self.kTournament = kTournament
+
+		self.genLimit = genLimit
 
 	def optimize(self, filename):
+		""" This function contains the whole genetic algorithm and also calls on Reporter to log
+		the statistics of every run in a .csv file
+		"""
 		# Read distance matrix from file.
 		file = open(filename)
 		distanceMatrix = np.loadtxt(file, delimiter=",")
 		file.close()
 
 		numCities = distanceMatrix.shape[0]
-		self.popNum = math.isqrt(numCities)
+
+		self.popNum *= math.isqrt(numCities)
 		if (self.popNum % 2) != 0:
 			self.popNum += 1
 
-		rng = np.random.default_rng(seed=0)
+		self.numOffspring = self.popNum
 
-		def selection(population):
-			numParents = population.shape[0]
-			parents = np.empty((numParents, population.shape[1]), dtype=np.uint16)
-			fitVals = np.zeros((self.popNum, 2))
-			for idx in range(population.shape[0]):
-				fitVals[idx] = fitness(population[idx], distanceMatrix)
-
-			for i in range(numParents):
-				tournament = rng.integers(0, population.shape[0], size = self.kTournament)
-
-				idxSorted = np.lexsort((fitVals[tournament][:,0], fitVals[tournament][:,1]))
-				parents[i] = population[tournament[idxSorted[0]]]
-
-			return parents
+		rng = np.random.default_rng()
 
 		def recomb1(population, parents):
+			""" Recombination method, it is based on Order Crossover, see book
+
+			Invariants: population, parents
+
+			Creates: Offspring
+
+			:param population:
+			:param parents:
+			:return: Returns a concatenated 2D-array using np.concatenate(population, offspring) which contains
+					 the population and its offspring
+			"""
+
 			order = np.arange(parents.shape[0])
 			rng.shuffle(order)
 
-			offspring = np.empty((parents.shape[0], parents.shape[1]), dtype=np.uint16)
+			offspring = np.empty(shape=(self.numOffspring, parents.shape[1]), dtype=np.uint16)
 
 			for idx in range(0, order.shape[0], 2):
 				p1 = parents[order[idx]]
@@ -93,76 +291,54 @@ class r0948769:
 				offspring[idx] = orderCrossover(p1, p2)
 				offspring[idx+1] = orderCrossover(p2, p1)
 
-			return np.concat((population, offspring))
+			return np.concatenate((population, offspring))
 
-		def orderCrossover(p1, p2):
-			child = np.zeros(p1.shape[0], dtype = np.uint16)
+		def elimination(population, fitVals):
+			""" Performs elimination by choosing the top self.pop fitness based individuals
 
-			crossover = rng.integers(low=1, high=numCities)
+			Invariants: population, fitVals
 
-			child[:crossover] = p1[:crossover]
+			Creates: totFitVals[survivors] | which contains the fitnessvalues of the survivors
 
-			isIn = np.isin(p2[crossover:], child, assume_unique=True)
+			:param population: 2D-array containing mutated population and offspring
+			:param fitVals: These are the fitness values of the population, EXCLUDING the offspring and AFTER mutation operator
+			:return: Returns the surviving individuals based on the fitness function and also their fitness values
+			"""
+			fitValsOffspring = np.empty((population.shape[0] - fitVals.shape[0], 2))
+			for idx in range(fitValsOffspring.shape[0]):
+				fitValsOffspring[idx] = fitness(population[idx + fitVals.shape[0]], distanceMatrix)
 
-			idxChild = 0
-			for i in range(p2[crossover:].shape[0]):
-				if not (isIn[i]):
-					child[crossover+idxChild] = p2[crossover+i]
-					idxChild += 1
+			totFitVals = np.concatenate((fitVals, fitValsOffspring))
 
-			if idxChild != p2[crossover:].shape[0]:
-				leftOver = np.isin(p2[:crossover], child, assume_unique=True)
-				for i in range(leftOver.shape[0]):
-					if not leftOver[i]:
-						child[crossover+idxChild] = p2[:crossover][i]
-						idxChild += 1
+			idxSorted = np.lexsort((totFitVals[:, 0], totFitVals[:, 1]))
 
-			return child
+			return population[idxSorted[:self.popNum]], totFitVals[idxSorted[:self.popNum]]
 
-		def mutation(population):
-			for ind in population:
-				randVar1 = rng.random()
-				if randVar1 <= self.mutProb:
-					a, b = rng.integers(low=1, high=population.shape[1], size=2)
-					if a > b:
-						a, b = b, a
-					ind[a:b+1] = ind[a:b+1][::-1]
 
-			return None
+		population = initialization(self.popNum, self.pGreedy, distanceMatrix)
+		generation = 0
+		loadingVar = -1
 
-		def elimination(population):
-			numPop = population.shape[0]
-			fitnessValues = np.empty((numPop, 2))
+		while generation <= self.genLimit:
 
-			for idx in range(numPop):
-				fitnessValues[idx] = fitness(population[idx], distanceMatrix)
-
-			idxSorted = np.lexsort((fitnessValues[:, 0], fitnessValues[:, 1]))
-
-			return population[idxSorted[:self.popNum]]
-
-		population = initialization(self.popNum, numCities)
-		yourConvergenceTestsHere = True
-		generation = 1
-		while (yourConvergenceTestsHere):
-			# Your code here.
-
-			if generation == self.genLimit:
-				yourConvergenceTestsHere = False
-
-			parents = selection(population)
+			# MAIN LOOP
+			parents, fitVals1 = selection(population, self.kTournament, distanceMatrix)
 			popAndOff = recomb1(population, parents)
-			mutation(popAndOff)
-			population = elimination(popAndOff)
+			mutation(popAndOff, self.mutProb, fitVals1, distanceMatrix)
+			population, fitVals2 = elimination(popAndOff, fitVals1)
 
-			fitVals = fitnessPop(population, distanceMatrix)
-			idxSorted = np.argsort(fitVals)
+			idxSorted = np.argsort(fitVals2[:,0])
 
-			meanObjective = np.mean(fitVals)
-			bestObjective = fitVals[idxSorted[0]]
+			meanObjective = np.mean(fitVals2[:, 0])
+			bestObjective = fitVals2[idxSorted[0]][0]
 			bestSolution = population[idxSorted[0]]
 
 			generation += 1
+
+			#Loading Screen
+			if loadingVar != (generation * 100)//self.genLimit:
+				loadingVar = (generation * 100)//self.genLimit
+				print(loadingVar, end=".")
 
 
 			# Call the reporter with:
@@ -172,13 +348,18 @@ class r0948769:
 			#    with city numbering starting from 0
 			# Leave the next three lines as they are.
 			timeLeft = self.reporter.report(meanObjective, bestObjective, bestSolution)
-			if timeLeft < 0:
+			if timeLeft < 0.5:
 				break
 
 		# Your code here.
-		return bestObjective, bestSolution
+		return bestObjective
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-	solver = r0948769()
-	solver.optimize("tour50.csv")
+	t0 = time.time()
+
+	solver = r0948769(popNum=6, mutProb=0.25, kTournament=3, genLimit=30000)
+	solver.optimize("tour250.csv")
+
+	t1 = time.time()
+	print(t1-t0)
