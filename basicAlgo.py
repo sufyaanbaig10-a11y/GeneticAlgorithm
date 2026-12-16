@@ -110,17 +110,60 @@ def initGreedy(popNum, distanceMatrix):
     return population
 
 @jit()
-def LSO(population, distanceMatrix):
+def LSO(population, fitVals, numNeighbors, distanceMatrix):
     """ This is the Local Search Operator for the genetic algorithm that performs.
-    A neighborhood is defined as one single permutation, the more permuatations are performed on an individual,
-    the farther away he gets.
+    A neighborhood of an individual is defined as all the possible individuals one
+    can get from a single swap performed on that individual.
+
+    Mutates: population, fitVals
 
     :param population: The chosen ones on whom the LSO is performed on
     :param distanceMatrix: Used to calculate the fitness when performing the LS
     :return: Returns the locally optimized individuals
     """
+    # np.random.seed(seed=0)
 
-    return 0
+    for idxInd in range(population.shape[0]):
+        best = population[idxInd]
+        localOptimum = fitness(best, distanceMatrix)
+        for idx1 in range(numNeighbors):
+            a = np.random.randint(1, population.shape[1])
+            b = np.random.randint(1, population.shape[1])
+
+            while a == b:
+                b = np.random.randint(1, population.shape[1])
+
+            neighbor = population[idxInd].copy()
+            neighbor[a], neighbor[b] = neighbor[b], neighbor[a]
+
+            newFitVal = fitness(neighbor, distanceMatrix)
+            if newFitVal[1] < localOptimum[1]:
+                best = neighbor.copy()
+                localOptimum = newFitVal
+            elif newFitVal[1] == localOptimum[1] and newFitVal[0] < localOptimum[0]:
+                best = neighbor.copy()
+                localOptimum = newFitVal
+
+            for idx2 in range(numNeighbors):
+                c = np.random.randint(1, population.shape[1])
+                d = np.random.randint(1, population.shape[1])
+
+                while c == d:
+                    d = np.random.randint(1, population.shape[1])
+
+                neighbor2 = neighbor.copy()
+                neighbor2[c], neighbor2[d] = neighbor2[d], neighbor2[c]
+
+                newFitVal2 = fitness(neighbor2, distanceMatrix)
+                if newFitVal2[1] < localOptimum[1]:
+                    best = neighbor2.copy()
+                    localOptimum = newFitVal2
+                elif newFitVal2[1] == localOptimum[1] and newFitVal2[0] < localOptimum[0]:
+                    best = neighbor2.copy()
+                    localOptimum = newFitVal2
+        population[idxInd] = best
+        fitVals[idxInd] = localOptimum
+    return None
 
 @jit()
 def initialization(totPopNum, pGreedy, distanceMatrix):
@@ -287,11 +330,20 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
                 np.random.shuffle(ind[1:])
 
             fitVals[idx] = fitness(ind, distanceMatrix)
+
+            if fitVals[idx][1] < fitVals[bestIndIdx][1]:
+                bestFitVal = fitVals[idx][0]
+                bestIndIdx = idx
+            elif fitVals[idx][1] == fitVals[bestIndIdx][1]:
+                if fitVals[idx][0] < bestFitVal:
+                    bestFitVal = fitVals[idx][0]
+                    bestIndIdx = idx
         idx += 1
-    return fitVals
+    return fitVals, bestIndIdx
 
 @jit()
-def elimination2(population, kTournament, fitVals, popNum):
+def elimination2(population, kTournament, fitVals, popNum, idxElite):
+    """ Performs k-Tournament WITHOUT replacement with elitism to guarantee survival of the best individual"""
 
     survivors = np.empty(
         (popNum, population.shape[1]),
@@ -300,25 +352,22 @@ def elimination2(population, kTournament, fitVals, popNum):
 
     idxSurvivors = np.empty(popNum, dtype=np.int64)
 
-    for k in range(popNum):
+    survivors[0] = population[idxElite]
+    idxSurvivors[0] = idxElite
 
+    for k in range(1, popNum):
         while True:
-
             tournament = np.random.randint(
                 0,
                 population.shape[0],
                 size=kTournament
             )
-
             idxWinner = tournament[0]
 
             for i in tournament[1:]:
-
                 if fitVals[idxWinner, 1] > fitVals[i, 1]:
                     idxWinner = i
-
                 elif fitVals[idxWinner, 1] == fitVals[i, 1]:
-
                     if fitVals[idxWinner, 0] > fitVals[i, 0]:
                         idxWinner = i
 
@@ -341,10 +390,11 @@ class r0948769:
 
         self.popNum = popNum # this is later multiplied by sqrt(N), where N is total number of cities
         self.numOffspring = 1 # this is later multiplied by self.popNum
-        self.pGreedy = 0.01 # pRandom is calculated using the constraint pGreedy + pRandom = 1
+        self.pGreedy = 0.10 # pRandom is calculated using the constraint pGreedy + pRandom = 1
 
         self.mutProb = mutProb
         self.kTournament = kTournament
+        self.numNeighbors = 20
 
         self.genLimit = genLimit
 
@@ -392,14 +442,15 @@ class r0948769:
             # MAIN LOOP
             parents, fitVals = selection(population, self.kTournament, distanceMatrix)
             popAndOff = recomb1(population, parents, self.numOffspring)
-            fitVals = mutation(popAndOff, self.mutProb, fitVals, distanceMatrix)
-            population, fitVals = elimination2(popAndOff, self.kTournament, fitVals, self.popNum)
+            fitVals, idxElite = mutation(popAndOff, self.mutProb, fitVals, distanceMatrix)
+            LSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix)
+            population, fitVals = elimination2(popAndOff, self.kTournament, fitVals, self.popNum, idxElite)
 
             idxSorted = np.lexsort((fitVals[:, 0], fitVals[:, 1]))
 
             meanObjective = np.mean(fitVals[:, 0])
 
-            if fitVals[idxSorted[0]][1] != np.inf:
+            if fitVals[idxSorted[0]][1] < 1:
                 bestObjective = fitVals[idxSorted[0]][0]
             else:
                 bestObjective = -1
@@ -407,10 +458,14 @@ class r0948769:
             bestSolution = population[idxSorted[0]]
 
             generation += 1
+
             #Loading Screen
             if loadingVar != (generation * 100)//self.genLimit:
                 loadingVar = (generation * 100)//self.genLimit
-                print(loadingVar, end=".")
+                print(loadingVar, "\n",
+                      "Iteration: ", generation, "\n",
+                      "Mean Objective value: ", meanObjective, "\n",
+                      "Best Objective Value: ", bestObjective)
 
             # Call the reporter with:
             #  - the mean objective function value of the population
@@ -423,14 +478,14 @@ class r0948769:
                 break
 
         # Your code here.
-        return bestObjective
+        return bestObjective, bestSolution
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
     t0 = time.time()
 
-    solver = r0948769(popNum=15, mutProb=0.25, kTournament=3, genLimit=5000)
-    solver.optimize("tour250.csv")
+    solver = r0948769(popNum=5, mutProb=0.25, kTournament=3, genLimit=2000)
+    print(solver.optimize("tour250.csv"))
 
     t1 = time.time()
     print(t1-t0)
