@@ -1,8 +1,13 @@
 import time
+
+import numba
+
 import Reporter
 import numpy as np
 import math
-from numba import jit
+from numba import jit, prange
+
+numba.set_num_threads(2)
 
 @jit()
 def contains(arr, value):
@@ -109,8 +114,8 @@ def initGreedy(popNum, distanceMatrix):
 
     return population
 
-@jit()
-def LSO(population, fitVals, numNeighbors, distanceMatrix):
+@jit(parallel=True)
+def nestedLSO(population, fitVals, numNeighbors, distanceMatrix):
     """ This is the Local Search Operator for the genetic algorithm that performs.
     A neighborhood of an individual is defined as all the possible individuals one
     can get from a single swap performed on that individual.
@@ -123,7 +128,7 @@ def LSO(population, fitVals, numNeighbors, distanceMatrix):
     """
     # np.random.seed(seed=0)
 
-    for idxInd in range(population.shape[0]):
+    for idxInd in prange(population.shape[0]):
         best = population[idxInd]
         localOptimum = fitness(best, distanceMatrix)
         for idx1 in range(numNeighbors):
@@ -164,6 +169,33 @@ def LSO(population, fitVals, numNeighbors, distanceMatrix):
         population[idxInd] = best
         fitVals[idxInd] = localOptimum
     return None
+
+@jit(parallel=True)
+def LSO(population, fitVals, numNeighbors, distanceMatrix):
+    for idxInd in prange(population.shape[0]):
+        best = population[idxInd]
+        localOptimum = fitness(best, distanceMatrix)
+        for idx1 in range(numNeighbors):
+            a = np.random.randint(1, population.shape[1])
+            b = np.random.randint(1, population.shape[1])
+
+            while a == b:
+                b = np.random.randint(1, population.shape[1])
+
+            neighbor = population[idxInd].copy()
+            neighbor[a], neighbor[b] = neighbor[b], neighbor[a]
+
+            newFitVal = fitness(neighbor, distanceMatrix)
+            if newFitVal[1] < localOptimum[1]:
+                best = neighbor.copy()
+                localOptimum = newFitVal
+            elif newFitVal[1] == localOptimum[1] and newFitVal[0] < localOptimum[0]:
+                best = neighbor.copy()
+                localOptimum = newFitVal
+        population[idxInd] = best
+        fitVals[idxInd] = localOptimum
+
+    return population
 
 @jit()
 def initialization(totPopNum, pGreedy, distanceMatrix):
@@ -314,7 +346,7 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
     bestFitVal = fitDist[idxSortDist[0]]
     bestIndIdx = idxSortInfs[idxSortDist[0]]
 
-    if (popMean - bestFitVal) / popMean < 0.03:
+    if (popMean - bestFitVal) / popMean < 0.02:
         mutProb = 0.80
 
     idx = 0
@@ -385,16 +417,16 @@ class r0948769:
         It uses the class Reporter to report and log statistics of each run to a .csv file
         After a hard constraint of 300seconds, the genetic algorithm is forced to stop"""
 
-    def __init__(self, popNum=1, mutProb=0.5, kTournament=3, genLimit=100):
+    def __init__(self, popNum=1, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20):
         self.reporter = Reporter.Reporter(self.__class__.__name__)
 
         self.popNum = popNum # this is later multiplied by sqrt(N), where N is total number of cities
         self.numOffspring = 1 # this is later multiplied by self.popNum
-        self.pGreedy = 0.10 # pRandom is calculated using the constraint pGreedy + pRandom = 1
+        self.pGreedy = 0.02 # pRandom is calculated using the constraint pGreedy + pRandom = 1
 
         self.mutProb = mutProb
         self.kTournament = kTournament
-        self.numNeighbors = 20
+        self.numNeighbors = numNeighbors
 
         self.genLimit = genLimit
 
@@ -443,7 +475,14 @@ class r0948769:
             parents, fitVals = selection(population, self.kTournament, distanceMatrix)
             popAndOff = recomb1(population, parents, self.numOffspring)
             fitVals, idxElite = mutation(popAndOff, self.mutProb, fitVals, distanceMatrix)
-            LSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix)
+
+            timeTest = np.zeros(shape=self.genLimit+1)
+            t1 = time.time()
+            # LSO can change idxElite, code does not take this into account
+            nestedLSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix)
+            t2 = time.time()
+            timeTest[generation] = t2 - t1
+
             population, fitVals = elimination2(popAndOff, self.kTournament, fitVals, self.popNum, idxElite)
 
             idxSorted = np.lexsort((fitVals[:, 0], fitVals[:, 1]))
@@ -462,10 +501,10 @@ class r0948769:
             #Loading Screen
             if loadingVar != (generation * 100)//self.genLimit:
                 loadingVar = (generation * 100)//self.genLimit
-                print(loadingVar, "\n",
+                print(loadingVar, "%", "\n",
                       "Iteration: ", generation, "\n",
-                      "Mean Objective value: ", meanObjective, "\n",
-                      "Best Objective Value: ", bestObjective)
+                      "Mean value: ", meanObjective, "\n",
+                      "Best Value: ", bestObjective)
 
             # Call the reporter with:
             #  - the mean objective function value of the population
@@ -477,14 +516,15 @@ class r0948769:
             if timeLeft < 0.5:
                 break
 
+        print(np.mean(timeTest))
         # Your code here.
-        return bestObjective, bestSolution
+        return bestObjective
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
     t0 = time.time()
 
-    solver = r0948769(popNum=5, mutProb=0.25, kTournament=3, genLimit=2000)
+    solver = r0948769(popNum=4, mutProb=0.35, kTournament=3, genLimit=4000, numNeighbors=20)
     print(solver.optimize("tour250.csv"))
 
     t1 = time.time()
