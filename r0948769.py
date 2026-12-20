@@ -7,6 +7,7 @@ from numba import njit, prange
 
 numba.set_num_threads(2)
 
+
 @njit()
 def contains(arr, value):
     """ Checks whether a value is present inside the given array"""
@@ -80,7 +81,7 @@ def fitness(ind, distanceMatrix):
 #             tour = np.roll(tour, -idxZero)
 #
 #     return population
-
+#############################################
 # @njit(parallel=True)
 # def nestedLSO(population, fitVals, numNeighbors, distanceMatrix):
 #     """ This is the Local Search Operator for the genetic algorithm that performs.
@@ -298,7 +299,7 @@ def orderCrossover(p1, p2):
 
     return child
 
-@njit(boundscheck=False)
+@njit()
 def mutation(population, mutProb, fitVals, distanceMatrix):
     """ Performs mutation to the population (excluding the best individual) where chance of mutating an individual equals mutProb.
         Has a diversity promotion function as well when (meanPop - bestFitVal)/meanPop < convergenceLimit:
@@ -316,8 +317,8 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
     allFitVals = np.empty((totPop, 2), dtype=fitVals.dtype)
     allFitVals[:numParents] = fitVals
 
-    for idx in range(totPop-numParents):
-        allFitVals[idx+numParents] = fitness(population[idx + numParents], distanceMatrix)
+    for idx in range(totPop - numParents):
+        allFitVals[idx + numParents] = fitness(population[idx + numParents], distanceMatrix)
 
     # Single-pass loop to replace np.mean and both np.argsort calls
     distSum = allFitVals[0, 0]
@@ -336,7 +337,9 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
 
     popMean = distSum / totPop
 
-    if (popMean - bestFitVal) / popMean < 0.02:
+    threshhold = 0.05
+
+    if (popMean - bestFitVal) / popMean < threshhold:
         mutProb = 0.80
 
     idx = 0
@@ -375,7 +378,7 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
 def elimination2(population, kTournament, fitVals, popNum, idxElite):
     """ Performs k-Tournament WITHOUT replacement with elitism to guarantee survival of the best individual"""
 
-    survivors = np.empty((popNum, population.shape[1]),dtype=np.uint16)
+    survivors = np.empty((popNum, population.shape[1]), dtype=np.uint16)
 
     idxSurvivors = np.empty(popNum, dtype=np.int64)
 
@@ -407,7 +410,6 @@ def elimination2(population, kTournament, fitVals, popNum, idxElite):
 
     return survivors, fitVals[idxSurvivors]
 
-
 class r0948769:
     """ Class that contains the method optimize() containing the genetic algorithm.
         It uses the class Reporter to report and log statistics of each run to a .csv file
@@ -427,7 +429,7 @@ class r0948769:
         self.genLimit = genLimit
 
     def optimize(self, filename):
-        """ This function contains the whole genetic algorithm and also calls on Reporter to log
+        """ This function contains the genetic algorithm's main loop and also calls on Reporter to log
         the statistics of every run in a .csv file
         """
         # Read distance matrix from file.
@@ -490,13 +492,16 @@ class r0948769:
         generation = 0
         loadingVar = -1
 
-        verbose = True
+        verbose = False
         while generation < self.genLimit:
 
             # MAIN LOOP
             t0 = time.time()
             parents, fitVals = selection(population, self.kTournament, distanceMatrix)
             t1 = time.time() - t0
+
+            if generation == 0:
+                inversionLSO(population, fitVals, self.numNeighbors, distanceMatrix)
 
             t0 = time.time()
             popAndOff = recomb1(population, parents, self.numOffspring)
@@ -510,6 +515,11 @@ class r0948769:
                 print("selection time = ", t1, "\n",
                       "recombination time = ", t2, "\n",
                       "mutation time = ", t3, "\n")
+            elif generation == 0:
+                print("first selection time = ", t1, "\n",
+                      "first recombination time = ", t2, "\n",
+                      "first mutation time = ", t3, "\n")
+
 
             # LSO can change idxElite, code does not take this into account
             t0 = time.time()
@@ -521,6 +531,8 @@ class r0948769:
 
             if verbose:
                 print('LSO + elim + np.lexsort time = ', time.time() - t0)
+            elif generation == 0:
+                print("first LSO + elim + np.lexsort time = ", time.time() - t0)
 
             meanObjective = np.mean(fitVals[:, 0])
 
@@ -549,6 +561,7 @@ class r0948769:
             # Leave the next three lines as they are.
             timeLeft = self.reporter.report(meanObjective, bestObjective, bestSolution)
             if timeLeft < 0.5:
+                print("TIME LIMIT REACHED")
                 break
 
         # Your code here.
@@ -557,9 +570,9 @@ class r0948769:
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=4, mutProb=0.35, kTournament=3, genLimit=100, numNeighbors=500)
+    solver = r0948769(popNum=2, mutProb=0.35, kTournament=3, genLimit=1000, numNeighbors=500)
 
     t0 = time.time()
-    print(solver.optimize("tour250.csv"))
+    print(solver.optimize("tour500.csv"))
     t1 = time.time()
     print(t1 - t0)
