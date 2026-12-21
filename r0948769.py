@@ -4,10 +4,11 @@ import Reporter
 import numpy as np
 from numba import njit, prange
 import matplotlib.pyplot as plt
+np.set_printoptions(threshold=False)
 numba.set_num_threads(2)
 
 @njit()
-def containsArr(arr, arrs):
+def containsArr(arrs, arr):
     counter = 0
     for idx1 in range(arrs.shape[0]):
         for idx2 in range(arrs.shape[1]):
@@ -59,27 +60,21 @@ def fitnessPop(population, distanceMatrix):
     return fitVals
 
 @njit()
-def distance(ind, neighbors):
-    """ Calculates the distance between the given individual and the array of individuals.
-    It checks whether the city at index i is the same for both individuals.
-    If not the distance goes up by one unit, otherwise it does not increase.
-    Maximum distance between two individuals is lengthTour-1, as individuals are normalized
-    such that individual[0]=0
+def distance(ind1, ind2):
+    vertArr1 = np.empty(shape=(ind1.shape[0]), dtype=np.uint16)
+    lenTour = ind1.shape[0]
 
-    :param ind: the given individual, distances are calculated relative to this individual
-    :param neighbors: the given neighbors whose distance we calculate relative to the given individual
-    :return: We return an array containing the absolute distances whose element at index i contains d(ind, neighbor[i])
-    """
-    distance = np.empty(shape=neighbors.shape[0], dtype=np.uint16)
+    dist = 0
 
-    for idx1 in range(neighbors.shape[0]):
-        d = 0
-        for idx2 in range(1, ind.shape[0]):
-            if ind[idx2] != neighbors[idx1][idx2]:
-                d += 1
-        distance[idx1] = d
+    vertArr1[ind1[-1]] = ind1[0]
 
-    return distance
+    for idx in range(lenTour - 1):
+        vertArr1[ind1[idx]] = ind1[idx+1]
+
+    for idx in range(lenTour):
+        if vertArr1[ind2[idx]] != ind2[(idx+1)%lenTour]:
+            dist += 1
+    return dist
 
 # @jit()
 # def initGreedy(popNum, distanceMatrix):
@@ -277,35 +272,6 @@ def selection(population, kTournament, fitVals):
     return parents
 
 @njit()
-def recomb1(population, parents, numOffspring):
-    """ Recombination method, it is based on Order Crossover, see book
-
-    Invariants: population, parents
-
-    Creates: Offspring
-
-    :param population:
-    :param parents:
-    :return: Returns a concatenated 2D-array using np.concatenate(population, offspring) which contains
-             the population and its offspring
-    """
-
-    # np.random.seed(seed=0)
-    order = np.arange(parents.shape[0])
-    np.random.shuffle(order)
-
-    offspring = np.empty(shape=(numOffspring, parents.shape[1]), dtype=np.uint16)
-
-    for idx in range(0, order.shape[0], 2):
-        p1 = parents[order[idx]]
-        p2 = parents[order[idx + 1]]
-
-        offspring[idx] = orderCrossover2(p1, p2)
-        offspring[idx + 1] = orderCrossover2(p2, p1)
-
-    return np.concatenate((population, offspring))
-
-@njit()
 def orderCrossover1(p1, p2):
     """
     Helper function of recomb1, performs the Order Crossover with only one crossover index chosen at random
@@ -384,6 +350,35 @@ def orderCrossover2(p1, p2):
     return child
 
 @njit()
+def recomb1(population, parents, numOffspring):
+    """ Recombination method, it is based on Order Crossover, see book
+
+    Invariants: population, parents
+
+    Creates: Offspring
+
+    :param population:
+    :param parents:
+    :return: Returns a concatenated 2D-array using np.concatenate(population, offspring) which contains
+             the population and its offspring
+    """
+
+    # np.random.seed(seed=0)
+    order = np.arange(parents.shape[0])
+    np.random.shuffle(order)
+
+    offspring = np.empty(shape=(numOffspring, parents.shape[1]), dtype=np.uint16)
+
+    for idx in range(0, order.shape[0], 2):
+        p1 = parents[order[idx]]
+        p2 = parents[order[idx + 1]]
+
+        offspring[idx] = orderCrossover2(np.roll(p1, np.random.randint(0, p1.shape[0])), p2)
+        offspring[idx + 1] = orderCrossover2(np.roll(p2, np.random.randint(0, p2.shape[0])), p1)
+
+    return np.concatenate((population, offspring))
+
+@njit()
 def mutation(population, mutProb, fitVals, distanceMatrix):
     """ Performs mutation to the population (excluding the best individual) where chance of mutating an individual equals mutProb.
         Has a diversity promotion function as well when (meanPop - bestFitVal)/meanPop < convergenceLimit:
@@ -418,6 +413,7 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
             bestInfs = inf
             bestFitVal = d
             bestIndIdx = idx
+    idxEliteMut = bestIndIdx
     #
     # popMean = distSum / totPop
     #
@@ -432,8 +428,6 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
             left, right = np.random.randint(low=1, high=population.shape[1], size=2)
             if left > right:
                 left, right = right, left
-            # ind[a:b + 1] = ind[a:b + 1][::-1]
-            # In-place segment reversal (faster to compile than slice [::-1] assignment)
 
             while left < right:
                 tmp = population[idx, left]
@@ -447,58 +441,66 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
 
             allFitVals[idx] = fitness(ind, distanceMatrix)
 
-            if allFitVals[idx][1] < allFitVals[bestIndIdx][1]:
+            if allFitVals[idx][1] < allFitVals[idxEliteMut][1]:
                 bestFitVal = allFitVals[idx][0]
-                bestIndIdx = idx
-            elif allFitVals[idx][1] == allFitVals[bestIndIdx][1]:
+                idxEliteMut = idx
+            elif allFitVals[idx][1] == allFitVals[idxEliteMut][1]:
                 if allFitVals[idx][0] < bestFitVal:
                     bestFitVal = allFitVals[idx][0]
-                    bestIndIdx = idx
+                    idxEliteMut = idx
         idx += 1
-    return allFitVals, bestIndIdx
+    return allFitVals, idxEliteMut
 
 @njit()
 def fitSharing(neighbors, ind, radius, alpha):
-    if radius < 1:
-        return 1.0
-
     res = 1.0
-    distNeighbors = distance(ind, neighbors)
-    for dist in distNeighbors:
+
+    if radius < 1:
+        return res
+
+    for neighbor in neighbors:
+        dist = distance(ind, neighbor)
         if dist < radius:
             res += 1 - (dist/radius)**alpha
 
     return res
 
 @njit()
-def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElite):
+def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElite, shapePar):
     """ Performs k-Tournament WITHOUT replacement with elitism to guarantee survival of the best individual"""
-    shapePar=1
+
     survivors = np.empty((popNum, population.shape[1]), dtype=np.uint16)
     idxSurvivors = np.empty(popNum, dtype=np.uint16)
 
     survivors[0] = population[idxElite]
     idxSurvivors[0] = idxElite
 
+    fitShareVals = np.empty(shape=(kTournament, 2), dtype=np.float64)
     for k in range(1, popNum):
-        while True:
-            tournament = np.random.randint(0, population.shape[0], size=kTournament)
-            idxWinner = tournament[0]
 
-            for i in tournament[1:]:
-                if fitVals[idxWinner, 1] > fitVals[i, 1]:
+        loopCount = 0
+        while loopCount < 100:
+            tournament = np.random.randint(0, population.shape[0], size=kTournament)
+            idxWinner = 0
+
+            for idx in range(kTournament):
+                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], population.shape[1]*0.05, shapePar)
+                fitShareVals[idx, 1] = fitVals[tournament[idx], 1]
+
+            for i in range(1, kTournament):
+                if fitShareVals[idxWinner, 1] > fitShareVals[i, 1]:
                     idxWinner = i
-                elif fitVals[idxWinner, 1] == fitVals[i, 1]:
-                    if fitVals[idxWinner, 0] > fitVals[i, 0]:
+                elif fitShareVals[idxWinner, 1] == fitShareVals[i, 1]:
+                    if fitShareVals[idxWinner, 0] > fitShareVals[i, 0]:
                         idxWinner = i
 
             # Check whether winner has already survived
-            if not containsArr(population[idxWinner], survivors[:k]):
-                fitVals[idxWinner][0] *= fitSharing(survivors[:k], population[idxWinner], population.shape[1]/5, shapePar)
+            if not containsArr(survivors[:k], population[tournament[idxWinner]]):
                 break
+            loopCount += 1
 
-        idxSurvivors[k] = idxWinner
-        survivors[k] = population[idxWinner]
+        idxSurvivors[k] = tournament[idxWinner]
+        survivors[k] = population[tournament[idxWinner]]
 
     return survivors, fitVals[idxSurvivors]
 
@@ -507,7 +509,7 @@ class r0948769:
         It uses the class Reporter to report and log statistics of each run to r0948769.csv
         After a hard constraint of 300seconds, the genetic algorithm is forced to stop"""
 
-    def __init__(self, popNum=50, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20, shapePar = 1):
+    def __init__(self, popNum=50, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20, shapePar = 1.0):
         self.reporter = Reporter.Reporter(self.__class__.__name__)
 
         # Hyperparameters
@@ -610,7 +612,7 @@ class r0948769:
             t0 = time.time()
             inversionLSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix)
 
-            population, fitVals = elimination2(popAndOff, self.kTournament, self.numOffspring, fitVals, self.popNum, idxElite)
+            population, fitVals = elimination2(popAndOff, self.kTournament, self.numOffspring, fitVals, self.popNum, idxElite, self.shapePar)
 
             idxSorted = np.lexsort((fitVals[:, 0], fitVals[:, 1]))
 
@@ -652,13 +654,12 @@ class r0948769:
         # Your code here.
         print(population, '\n',
               fitVals)
-        print(distance(bestSolution, population))
         return bestObjective, fitVals
 
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=80, mutProb=0.15, kTournament=3, genLimit=500, numNeighbors=500)
+    solver = r0948769(popNum=75, mutProb=0.15, kTournament=3, genLimit=1000, numNeighbors=1000, shapePar=0.25)
 
     t0 = time.time()
     res = solver.optimize("tour500.csv")
