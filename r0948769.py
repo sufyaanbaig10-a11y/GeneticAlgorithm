@@ -41,6 +41,8 @@ def fitness(ind, distanceMatrix):
 
     return fitVal
 
+@njit()
+
 # @jit()
 # def initGreedy(popNum, distanceMatrix):
 #     """ Initialization algorithm using a greedy step to introduce some "high quality individuals"
@@ -415,15 +417,14 @@ class r0948769:
         It uses the class Reporter to report and log statistics of each run to a .csv file
         After a hard constraint of 300seconds, the genetic algorithm is forced to stop"""
 
-    def __init__(self, popNum=1, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20):
+    def __init__(self, popNum=50, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20):
         self.reporter = Reporter.Reporter(self.__class__.__name__)
 
-        self.popNum = popNum  # this is later multiplied by sqrt(N), where N is total number of cities
-        self.numOffspring = 1  # this is later multiplied by self.popNum
-        self.pGreedy = 0.00  # pRandom is calculated using the constraint pGreedy + pRandom = 1
-
+        # Hyperparameters
+        self.popNum = popNum
+        self.numOffspring = self.popNum  # this is later multiplied by self.popNum
         self.mutProb = mutProb
-        self.kTournament = kTournament
+        self.kTournament = kTournament # Used for selection & elimination
         self.numNeighbors = numNeighbors
 
         self.genLimit = genLimit
@@ -439,11 +440,9 @@ class r0948769:
 
         numCities = distanceMatrix.shape[0]
 
-        self.popNum *= math.isqrt(numCities)
         if (self.popNum % 2) != 0:
             self.popNum += 1
-
-        self.numOffspring = self.popNum
+            self.numOffspring = self.popNum
 
         rng = np.random.default_rng()
 
@@ -570,9 +569,9 @@ class r0948769:
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=2, mutProb=0.35, kTournament=3, genLimit=1000, numNeighbors=500)
+    solver = r0948769(popNum=2, mutProb=0.35, kTournament=3, genLimit=500, numNeighbors=500)
 
     t0 = time.time()
-    print(solver.optimize("tour500.csv"))
+    print(solver.optimize("tour250.csv"))
     t1 = time.time()
     print(t1 - t0)
