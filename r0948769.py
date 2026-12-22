@@ -4,7 +4,7 @@ import Reporter
 import numpy as np
 from numba import njit, prange
 import matplotlib.pyplot as plt
-np.set_printoptions(threshold=False)
+np.set_printoptions(threshold=1000)
 numba.set_num_threads(2)
 
 @njit()
@@ -202,9 +202,31 @@ def distance(ind1, ind2):
 
 # Try to run parallel=True on PC... CAUTION for thermal throttling
 @njit(parallel=True)
-def inversionLSO(population, fitVals, numNeighbors, distanceMatrix):
-    for idxInd in prange(population.shape[0]):
-        best = population[idxInd]
+def inversionLSO(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournament):
+    idxChosenInd = np.empty(shape=numInd, dtype=np.uint16)
+
+    for k in range(numInd):
+        while True:
+            tournament = np.random.randint(0, population.shape[0], size=kTournament)
+            idxWinner = tournament[0]
+
+            for i in tournament[1:]:
+                if fitVals[idxWinner, 1] > fitVals[i, 1]:
+                    idxWinner = i
+                elif fitVals[idxWinner, 1] == fitVals[i, 1]:
+                    if fitVals[idxWinner, 0] > fitVals[i, 0]:
+                        idxWinner = i
+
+            # Check whether winner has already survived
+            if not contains(idxChosenInd[:k], idxWinner):
+                break
+        idxChosenInd[k] = idxWinner
+
+    for idx in prange(idxChosenInd.shape[0]):
+
+        idxInd = idxChosenInd[idx]
+
+        best = population[idxInd].copy()
         localOptimum = fitVals[idxInd]
         for idx1 in range(numNeighbors):
             left = np.random.randint(1, population.shape[1])
@@ -373,8 +395,8 @@ def recomb1(population, parents, numOffspring):
         p1 = parents[order[idx]]
         p2 = parents[order[idx + 1]]
 
-        offspring[idx] = orderCrossover2(np.roll(p1, np.random.randint(0, p1.shape[0])), p2)
-        offspring[idx + 1] = orderCrossover2(np.roll(p2, np.random.randint(0, p2.shape[0])), p1)
+        offspring[idx] = orderCrossover2(np.roll(p1, np.random.randint(0, p1.shape[0])), np.roll(p2, np.random.randint(0, p1.shape[0])))
+        offspring[idx + 1] = orderCrossover2(np.roll(p2, np.random.randint(0, p2.shape[0])), np.roll(p1, np.random.randint(0, p1.shape[0])))
 
     return np.concatenate((population, offspring))
 
@@ -484,7 +506,7 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
             idxWinner = 0
 
             for idx in range(kTournament):
-                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], population.shape[1]*0.05, shapePar)
+                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], population.shape[1], shapePar)
                 fitShareVals[idx, 1] = fitVals[tournament[idx], 1]
 
             for i in range(1, kTournament):
@@ -497,8 +519,10 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
             # Check whether winner has already survived
             if not containsArr(survivors[:k], population[tournament[idxWinner]]):
                 break
-            loopCount += 1
 
+            loopCount += 1
+            if loopCount == 100:
+                print('You just got fucked')
         idxSurvivors[k] = tournament[idxWinner]
         survivors[k] = population[tournament[idxWinner]]
 
@@ -516,7 +540,7 @@ class r0948769:
         self.popNum = popNum
         self.numOffspring = self.popNum
         self.mutProb = mutProb
-        self.kTournament = kTournament  # Used for selection & elimination
+        self.kTournament = kTournament  # Used for selection, elimination & LSO
         self.numNeighbors = numNeighbors
         self.shapePar = shapePar
 
@@ -559,30 +583,16 @@ class r0948769:
                 population[i] = arr
             return population
 
-        def elimination(population, totFitVals):
-            """ Performs elimination by choosing the top self.pop fitness based individuals
-
-            Invariants: population, fitVals
-
-            Creates: totFitVals[survivors] | which contains the fitnessvalues of the survivors
-
-            :param population: 2D-array containing mutated population and offspring
-            :param fitVals: These are the fitness values of the population, EXCLUDING the offspring and AFTER mutation operator
-            :return: Returns the surviving individuals based on the fitness function and also their fitness values
-            """
-
-            idxSorted = np.lexsort((totFitVals[:, 0], totFitVals[:, 1]))
-
-            return population[idxSorted[:self.popNum]], totFitVals[idxSorted[:self.popNum]]
-
         t0 = time.time()
         population = initRandom()
         fitVals = fitnessPop(population, distanceMatrix)
-        inversionLSO(population, fitVals, self.numNeighbors, distanceMatrix)
+        numInd=5
+        inversionLSO(population, fitVals, self.numNeighbors, distanceMatrix, numInd, self.kTournament)
         print("Init time =", time.time() - t0)
 
         generation = 0
         loadingVar = -1
+        meanArr = np.empty(shape=self.genLimit, dtype=np.float64)
         verbose = False
 
         while generation < self.genLimit:
@@ -610,7 +620,8 @@ class r0948769:
 
             # LSO can change idxElite, code does not take this into account
             t0 = time.time()
-            inversionLSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix)
+            if generation != 0:
+                inversionLSO(popAndOff, fitVals, self.numNeighbors, distanceMatrix, numInd, self.kTournament)
 
             population, fitVals = elimination2(popAndOff, self.kTournament, self.numOffspring, fitVals, self.popNum, idxElite, self.shapePar)
 
@@ -654,12 +665,16 @@ class r0948769:
         # Your code here.
         print(population, '\n',
               fitVals)
+        dists = np.empty(shape=population.shape[0])
+        for k in range(dists.shape[0]):
+            dists[k] = distance(bestSolution, population[k])
+        print(dists)
         return bestObjective, fitVals
 
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=75, mutProb=0.15, kTournament=3, genLimit=1000, numNeighbors=1000, shapePar=0.25)
+    solver = r0948769(popNum=50, mutProb=0.15, kTournament=3, genLimit=1000, numNeighbors=100, shapePar=10)
 
     t0 = time.time()
     res = solver.optimize("tour500.csv")
