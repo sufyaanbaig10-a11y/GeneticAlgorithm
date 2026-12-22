@@ -4,7 +4,7 @@ import Reporter
 import numpy as np
 from numba import njit, prange
 import matplotlib.pyplot as plt
-np.set_printoptions(threshold=1000)
+np.set_printoptions(threshold=np.inf)
 numba.set_num_threads(2)
 
 @njit()
@@ -236,10 +236,10 @@ def inversionLSO(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
                 left = np.random.randint(1, population.shape[1])
                 right = np.random.randint(1, population.shape[1])
 
-            neighbor = best.copy()
+            rollVar = np.random.randint(0, best.shape[0])
 
-            # neighbor[a:b+1] = neighbor[a:b+1][::-1], inverting the slice [a, b+1]
-            # Code snippet below does this explicitly
+            neighbor = np.roll(best, rollVar)
+
             while left < right:
                 temp = neighbor[left]
                 neighbor[left] = neighbor[right]
@@ -250,10 +250,10 @@ def inversionLSO(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
 
             newFitVal = fitness(neighbor, distanceMatrix)
             if newFitVal[1] < localOptimum[1]:
-                best = neighbor.copy()
+                best = np.roll(neighbor, -rollVar)
                 localOptimum = newFitVal
             elif newFitVal[1] == localOptimum[1] and newFitVal[0] < localOptimum[0]:
-                best = neighbor.copy()
+                best = np.roll(neighbor, -rollVar)
                 localOptimum = newFitVal
         population[idxInd] = best
         fitVals[idxInd] = localOptimum
@@ -463,13 +463,13 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
 
             allFitVals[idx] = fitness(ind, distanceMatrix)
 
-            if allFitVals[idx][1] < allFitVals[idxEliteMut][1]:
+        if allFitVals[idx][1] < allFitVals[idxEliteMut][1]:
+            bestFitVal = allFitVals[idx][0]
+            idxEliteMut = idx
+        elif allFitVals[idx][1] == allFitVals[idxEliteMut][1]:
+            if allFitVals[idx][0] < bestFitVal:
                 bestFitVal = allFitVals[idx][0]
                 idxEliteMut = idx
-            elif allFitVals[idx][1] == allFitVals[idxEliteMut][1]:
-                if allFitVals[idx][0] < bestFitVal:
-                    bestFitVal = allFitVals[idx][0]
-                    idxEliteMut = idx
         idx += 1
     return allFitVals, idxEliteMut
 
@@ -506,7 +506,7 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
             idxWinner = 0
 
             for idx in range(kTournament):
-                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], population.shape[1], shapePar)
+                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], population.shape[1]*0.25, shapePar)
                 fitShareVals[idx, 1] = fitVals[tournament[idx], 1]
 
             for i in range(1, kTournament):
@@ -521,8 +521,7 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
                 break
 
             loopCount += 1
-            if loopCount == 100:
-                print('You just got fucked')
+
         idxSurvivors[k] = tournament[idxWinner]
         survivors[k] = population[tournament[idxWinner]]
 
@@ -595,6 +594,11 @@ class r0948769:
         meanArr = np.empty(shape=self.genLimit, dtype=np.float64)
         verbose = False
 
+        inputNumNeighbors = self.numNeighbors
+        inputMutProb = self.mutProb
+        prevBestObj = np.inf
+        stagnationCounter = 0
+
         while generation < self.genLimit:
             # MAIN LOOP
             t0 = time.time()
@@ -641,6 +645,21 @@ class r0948769:
 
             bestSolution = population[idxSorted[0]]
 
+            if abs(prevBestObj - bestObjective)/prevBestObj < 0.005:
+                stagnationCounter += 1
+                if self.numNeighbors < 500_000 and stagnationCounter > 5:
+                    self.numNeighbors = int(self.numNeighbors*1.5)
+                    print(self.numNeighbors, "neighbors")
+                if self.mutProb < 0.6 and stagnationCounter > 5:
+                    self.mutProb *= 1.1
+                    print(self.mutProb, "mutProb")
+            else:
+                stagnationCounter = 0
+                self.numNeighbors = inputNumNeighbors
+                self.mutProb = inputMutProb
+
+            prevBestObj = bestObjective
+
             generation += 1
 
             #Loading Screen
@@ -674,10 +693,10 @@ class r0948769:
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=50, mutProb=0.15, kTournament=3, genLimit=1000, numNeighbors=100, shapePar=10)
+    solver = r0948769(popNum=100, mutProb=0.15, kTournament=3, genLimit=500, numNeighbors=1000, shapePar=1)
 
     t0 = time.time()
-    res = solver.optimize("tour500.csv")
+    res = solver.optimize("tour250.csv")
     t1 = time.time()
     print(res[0])
     print(t1 - t0)
