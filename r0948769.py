@@ -38,29 +38,20 @@ def fitness(ind, distanceMatrix):
     :param distanceMatrix: Asymmetric matrix whose (i,j) element contains the length of the vertex from city i to city j, can be np.inf
     :return: A 2D-array containing the number of infinities and the total distance of the tour
     """
-    fitVal = np.empty(shape=(2))
-    if distanceMatrix[ind[-1], ind[0]] != np.inf:
-        fitVal[0] = distanceMatrix[ind[-1], ind[0]]
-        fitVal[1] = 0
-    else:
-        fitVal[0] = 0.0
-        fitVal[1] = 1
+    n = ind.shape[0]
+    length = 0.0
 
-    for idx in range(ind.shape[0] - 1):
-        step = distanceMatrix[ind[idx], ind[idx + 1]]
-        if step != np.inf:
-            fitVal[0] += step
-        else:
-            fitVal[1] += 1
+    for idx in range(ind.shape[0]):
+        length += distanceMatrix[ind[idx % n], ind[(idx + 1) % n]]
 
-    return fitVal
+    return length
 
 @njit()
 def fitnessPop(population, distanceMatrix):
     """
     This function calculate the finess values of the given population
     """
-    fitVals = np.zeros((population.shape[0], 2))
+    fitVals = np.zeros((population.shape[0]))
     for idx in range(population.shape[0]):
         fitVals[idx] = fitness(population[idx], distanceMatrix)
     return fitVals
@@ -86,7 +77,6 @@ def distance(ind1, ind2):
             dist += 1
 
     return dist
-
 
 # @njit(parallel=True)
 # def nestedLSO(population, fitVals, numNeighbors, distanceMatrix):
@@ -155,6 +145,7 @@ def LSO_2opt(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournam
     Mutates: population, fitVals
     """
     idxChosenInd = np.empty(shape=numInd, dtype=np.uint16)
+    n = population.shape[1]
 
     for k in range(numInd):
         while True:
@@ -162,11 +153,8 @@ def LSO_2opt(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournam
             idxWinner = tournament[0]
 
             for i in tournament[1:]:
-                if fitVals[idxWinner, 1] > fitVals[i, 1]:
+                if fitVals[idxWinner] > fitVals[i]:
                     idxWinner = i
-                elif fitVals[idxWinner, 1] == fitVals[i, 1]:
-                    if fitVals[idxWinner, 0] > fitVals[i, 0]:
-                        idxWinner = i
 
             # Check whether winner has already survived
             if not contains(idxChosenInd[:k], idxWinner):
@@ -177,7 +165,6 @@ def LSO_2opt(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournam
 
         idxInd = idxChosenInd[idx]
 
-        best = population[idxInd].copy()
         localOptimum = fitVals[idxInd]
         for idx1 in range(numNeighbors):
             left = np.random.randint(1, population.shape[1])
@@ -189,9 +176,9 @@ def LSO_2opt(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournam
             a = left
             b = right
 
-            rollVar = np.random.randint(0, best.shape[0])
+            rollVar = np.random.randint(0, n)
 
-            neighbor = np.roll(best, rollVar)
+            neighbor = np.roll(population[idxInd], rollVar)
 
             while left < right:
                 temp = neighbor[left]
@@ -202,19 +189,13 @@ def LSO_2opt(population, fitVals, numNeighbors, distanceMatrix, numInd, kTournam
                 right -= 1
 
             newFitVal = fitness(neighbor, distanceMatrix)
-            if newFitVal[1] < localOptimum[1]:
+            if newFitVal < localOptimum:
                 if rollVar < a or rollVar > b:
-                    best = np.roll(neighbor, -rollVar)
+                    population[idxInd] = np.roll(neighbor, -rollVar)
                 else:
-                    best = np.roll(neighbor, -(a+b-rollVar))
+                    population[idxInd] = np.roll(neighbor, -(a+b-rollVar))
                 localOptimum = newFitVal
-            elif newFitVal[1] == localOptimum[1] and newFitVal[0] < localOptimum[0]:
-                if rollVar < a or rollVar > b:
-                    best = np.roll(neighbor, -rollVar)
-                else:
-                    best = np.roll(neighbor, -(a+b-rollVar))
-                localOptimum = newFitVal
-        population[idxInd] = best
+
         fitVals[idxInd] = localOptimum
 
     return None
@@ -230,11 +211,8 @@ def LSO_nodeSwap(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
             idxWinner = tournament[0]
 
             for i in tournament[1:]:
-                if fitVals[idxWinner, 1] > fitVals[i, 1]:
+                if fitVals[idxWinner] > fitVals[i]:
                     idxWinner = i
-                elif fitVals[idxWinner, 1] == fitVals[i, 1]:
-                    if fitVals[idxWinner, 0] > fitVals[i, 0]:
-                        idxWinner = i
 
             # Check whether winner has already survived
             if not contains(idxChosenInd[:k], idxWinner):
@@ -244,7 +222,7 @@ def LSO_nodeSwap(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
     for idx in prange(idxChosenInd.shape[0]):
         idxInd = idxChosenInd[idx]
 
-        best = population[idxInd].copy()
+        best = population[idxInd]
         localOptimum = fitVals[idxInd]
         for idx1 in range(numNeighbors):
             left = np.random.randint(1, n)
@@ -270,10 +248,7 @@ def LSO_nodeSwap(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
 
             newFitVal = localOptimum - distPreSwap + distPostSwap
 
-
-            if newFitVal[1] > localOptimum[1]:
-                best[left], best[right] = best[right], best[left]
-            elif newFitVal[1] == localOptimum[1] and newFitVal[0] > localOptimum[0]:
+            if newFitVal > localOptimum:
                 best[left], best[right] = best[right], best[left]
             else:
                 localOptimum = newFitVal
@@ -283,8 +258,8 @@ def LSO_nodeSwap(population, fitVals, numNeighbors, distanceMatrix, numInd, kTou
 
     return population
 
-@njit(parallel=True)
-def LSO_3opt(population, fitVals, numNeighbors, distanceMatrix):
+@njit(parallel=False, boundscheck=True)
+def LSO_3opt(population, fitVals, numNeighbors, distanceMatrix, numCandidates):
     """
     This Local Search Operator performs a pure 3-opt move that searches for a shorter path/individual.
     This due to the fact that if a tour is 2-opt optimized only pure 3-opt (or higher k-opt)
@@ -293,63 +268,46 @@ def LSO_3opt(population, fitVals, numNeighbors, distanceMatrix):
 
     Mutates: population, fitVals
     """
-    N = distanceMatrix.shape[0]
+    n = distanceMatrix.shape[0]
 
     for idxInd in prange(population.shape[0]):
-        idxArr = np.empty(shape=3, dtype=np.uint16)
         localOptimum = fitVals[idxInd]
+        neighbor = population[idxInd]
 
-        for i in range(numNeighbors):
+        for k in range(numNeighbors):
             initRandIdx = True
             while initRandIdx:
-                a = np.random.randint(low=0, high=population.shape[1])
-                b = np.random.randint(low=0, high=population.shape[1])
-                if idxArr[0] != idxArr[1]:
+                a = np.random.randint(low=0, high=n)
+                b = np.random.randint(low=0, high=n)
+                if a != b:
                     initRandIdx = False
 
             if a > b:
                 a, b = b, a
 
-            neighbor = population[idxInd]
+            candidateDist = np.empty(shape=(n-b+a-1), dtype=np.float64)
+            idxCandCities = np.concatenate((np.arange(a), np.arange(b+1, n)))
+            for i in range(candidateDist.shape[0]):
+                candidateDist[i] = distanceMatrix[neighbor[idxCandCities[i]], neighbor[a+1]]
 
-            delLength = distanceMatrix[neighbor[a], neighbor[a+1]] + distanceMatrix[neighbor[b], neighbor[b+1]]
-            addLength = distanceMatrix[neighbor[a], neighbor[b+1]]
+            idxCandSorted = np.argsort(candidateDist)[:numCandidates]
 
-            # Next up is trying to determine a good candidate C:
-            availableCities = np.concatenate((neighbor[0:a] + neighbor[b+1:]))
-            candidates = np.argsort(distanceMatrix[availableCities, neighbor[a+1]])[:15]
+            for c in idxCandSorted:
+                idxC = idxCandCities[c]
 
-            for c in candidates:
-                delLength += distanceMatrix[neighbor[c], neighbor[c+1]]
-                addLength += distanceMatrix[neighbor[c], neighbor[a+1]] + distanceMatrix[neighbor[c+1], neighbor[b]]
+                delLength = distanceMatrix[neighbor[a], neighbor[a+1]] + distanceMatrix[neighbor[b], neighbor[(b+1)%n]] + distanceMatrix[neighbor[idxC], neighbor[(idxC+1)%n]]
+                addLength = distanceMatrix[neighbor[a], neighbor[(b+1)%n]] + distanceMatrix[neighbor[idxC], neighbor[a+1]] + distanceMatrix[neighbor[b], neighbor[(idxC+1)%n]]
+
                 if delLength > addLength:
-                    population[idxInd] = np.concatenate((neighbor[0:a+1], neighbor[b+1:c+1], neighbor[a+1:b+1], neighbor[c+1:]))
-                    localOptimum[0] += addLength - delLength
+                    if idxC > b:
+                        neighbor = np.concatenate((neighbor[0:a+1], neighbor[b+1:idxC+1], neighbor[a+1:b+1], neighbor[idxC+1:]))
+                    if idxC < a:
+                        neighbor = np.concatenate((neighbor[0:idxC+1], neighbor[a+1:b+1], neighbor[idxC+1:a+1], neighbor[b+1:]))
+                    localOptimum += addLength - delLength
+                    break
 
-            neighbor = np.concatenate((neighbor[0:a+1], neighbor[b+1:c+1], neighbor[a+1:b+1], neighbor[c+1:]))
-            fitVal = fitness(neighbor, distanceMatrix)
-            if localOptimum[1] > fitVal[1] or (localOptimum[1] == fitVal[1] and localOptimum[0] > fitVal[0]):
-                localOptimum = fitVal
-                population[idxInd] = neighbor
-
+        population[idxInd] = neighbor
         fitVals[idxInd] = localOptimum
-
-    return None
-
-@njit()
-def LSO_orOpt(population, fitVals, numNeighbors, distanceMatrix, numCandidates):
-    N = population.shape[1]
-    for idxInd in range(population.shape[0]):
-        localOptimum = fitVals[idxInd]
-
-        for k in range(numNeighbors):
-            a = np.random.randint(low=0, high=N)
-            lenSeg = np.random.randint(low=1, high=4)
-
-            # Choose candidate city where we shift the segment of chosen length
-            cand = np.argsort(distanceMatrix[:, a])[:numCandidates]
-            for idx in cand:
-                delLength = distanceMatrix[a-1, a] + distanceMatrix[a+lenSeg, a+lenSeg+1]
 
     return None
 
@@ -376,12 +334,8 @@ def selection(population, kTournament, fitVals):
 
         idxWinner = tournament[0]
         for i in tournament[1:]:
-            if fitVals[idxWinner][1] > fitVals[i][1]:
+            if fitVals[idxWinner] > fitVals[i]:
                 idxWinner = i
-            elif fitVals[idxWinner][1] == fitVals[i][1]:
-                if fitVals[idxWinner][0] > fitVals[i][0]:
-                    idxWinner = i
-
         parents[k] = population[idxWinner]
 
     return parents
@@ -476,21 +430,18 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
     totPop = population.shape[0]
     numParents = fitVals.shape[0]
 
-    allFitVals = np.empty((totPop, 2), dtype=fitVals.dtype)
+    allFitVals = np.empty((totPop), dtype=fitVals.dtype)
     allFitVals[:numParents] = fitVals
 
     for idx in range(totPop - numParents):
         allFitVals[idx + numParents] = fitness(population[idx + numParents], distanceMatrix)
 
-    bestFitVal = allFitVals[0, 0]
-    bestInfs = allFitVals[0, 1]
+    bestFitVal = allFitVals[0]
     bestIndIdx = 0
 
     for idx in range(1, totPop):
-        d = allFitVals[idx, 0]
-        inf = allFitVals[idx, 1]
-        if inf < bestInfs or (inf == bestInfs and d < bestFitVal):
-            bestInfs = inf
+        d = allFitVals[idx]
+        if d < bestFitVal:
             bestFitVal = d
             bestIndIdx = idx
         idxEliteMut = bestIndIdx
@@ -508,7 +459,7 @@ def mutation(population, mutProb, fitVals, distanceMatrix):
             population[idx] = ind
             allFitVals[idx] = fitness(ind, distanceMatrix)
 
-            if allFitVals[idx, 1] < bestInfs or (allFitVals[idx, 1] == bestInfs and allFitVals[idx, 0] < bestFitVal):
+            if allFitVals[idx] < bestFitVal:
                 idxEliteMut = idx
         idx += 1
 
@@ -540,8 +491,7 @@ def fitSharing(neighbors, ind, radius, alpha):
 def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElite, shapePar, radius):
     """ Performs k-Tournament WITHOUT replacement with elitism to guarantee survival of the best individual"""
 
-    # Bug that need fix:
-    #          - Right now there is no guarantee of duplicates being handled, but the chance of them slipping by is very low
+    # Bug that needs fix: Right now there is no guarantee of duplicates being handled, but the chance of them slipping by is very low
 
     survivors = np.empty((popNum, population.shape[1]), dtype=np.uint16)
     idxSurvivors = np.empty(popNum, dtype=np.uint16)
@@ -549,7 +499,7 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
     survivors[0] = population[idxElite]
     idxSurvivors[0] = idxElite
 
-    fitShareVals = np.empty(shape=(kTournament, 2), dtype=np.float64)
+    fitShareVals = np.empty(shape=(kTournament), dtype=np.float64)
     for k in range(1, popNum):
 
         loopCount = 0
@@ -558,15 +508,11 @@ def elimination2(population, kTournament, numOffspring, fitVals, popNum, idxElit
             idxWinner = 0
 
             for idx in range(kTournament):
-                fitShareVals[idx, 0] = fitVals[tournament[idx], 0] * fitSharing(survivors[:k], population[tournament[idx]], radius, shapePar)
-                fitShareVals[idx, 1] = fitVals[tournament[idx], 1]
+                fitShareVals[idx] = fitVals[tournament[idx]] * fitSharing(survivors[:k], population[tournament[idx]], radius, shapePar)
 
             for i in range(1, kTournament):
-                if fitShareVals[idxWinner, 1] > fitShareVals[i, 1]:
+                if fitShareVals[idxWinner] > fitShareVals[i]:
                     idxWinner = i
-                elif fitShareVals[idxWinner, 1] == fitShareVals[i, 1]:
-                    if fitShareVals[idxWinner, 0] > fitShareVals[i, 0]:
-                        idxWinner = i
 
             # Check whether winner has already survived
             if not containsArr(survivors[:k], population[tournament[idxWinner]]):
@@ -584,7 +530,7 @@ class r0948769:
         It uses the class Reporter to report and log statistics of each run to r0948769.csv
         After a hard constraint of 300seconds, the genetic algorithm is forced to stop"""
 
-    def __init__(self, popNum=50, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20, shapePar = 1.0, radius=25):
+    def __init__(self, popNum=50, mutProb=0.5, kTournament=3, genLimit=100, numNeighbors=20, shapePar = 1.0, radius=25, numCandidates = 15):
         self.reporter = Reporter.Reporter(self.__class__.__name__)
 
         # Hyperparameters
@@ -595,6 +541,7 @@ class r0948769:
         self.numNeighbors = numNeighbors
         self.shapePar = shapePar
         self.radius = radius
+        self.numCandidates = numCandidates
 
         self.genLimit = genLimit
 
@@ -606,6 +553,7 @@ class r0948769:
         file = open(filename)
         distanceMatrix = np.loadtxt(file, delimiter=",")
         file.close()
+        distanceMatrix = np.where(np.isinf(distanceMatrix), 1e9, distanceMatrix)
 
         numCities = distanceMatrix.shape[0]
 
@@ -671,35 +619,35 @@ class r0948769:
             t0 = time.time()
             if generation != 0:
                 if stagnationCounter > 20 and stagnationCounter%5==0:
-                    LSO_3opt(popAndOff, fitVals, self.numNeighbors//10, distanceMatrix)
+                    LSO_3opt(popAndOff, fitVals, self.numNeighbors//20, distanceMatrix, self.numCandidates)
                     LSO_nodeSwap(popAndOff, fitVals, self.numNeighbors, distanceMatrix, numInd, self.kTournament)
                 else:
                     LSO_2opt(popAndOff, fitVals, self.numNeighbors, distanceMatrix, numInd, self.kTournament)
                     LSO_nodeSwap(popAndOff, fitVals, self.numNeighbors, distanceMatrix, numInd, self.kTournament)
 
-            idxElite = idxElite = np.lexsort((fitVals[:, 0], fitVals[:, 1]))[0]
+            idxElite = np.argsort(fitVals)[0]
             population, fitVals = elimination2(popAndOff, self.kTournament, self.numOffspring, fitVals, self.popNum, idxElite, self.shapePar, self.radius)
 
-            idxSorted = np.lexsort((fitVals[:, 0], fitVals[:, 1]))
+            idxSorted = np.argsort(fitVals)
 
             if verbose:
                 print('LSO + elim + np.lexsort time = ', time.time() - t0)
             elif generation == 0:
                 print("first LSO + elim + np.lexsort time = ", time.time() - t0)
 
-            meanObjective = np.mean(fitVals[:, 0])
+            meanObjective = np.mean(fitVals)
 
-            if fitVals[idxSorted[0]][1] < 1:
-                bestObjective = fitVals[idxSorted[0]][0]
+            if fitVals[idxSorted[0]] == 1e9:
+                bestObjective = -1
             else:
                 # Unfeasible individuals have a fitness value of -1, this is mostly for plotting purposes, rather than logical/numerical purposes
-                bestObjective = -1
+                bestObjective = fitVals[idxSorted[0]]
 
             bestSolution = population[idxSorted[0]]
 
-            if (1 -(bestObjective)/prevBestObj) < 0.01:
+            if (1 -(bestObjective)/prevBestObj) < 0.005:
                 stagnationCounter += 1
-                if self.numNeighbors < 10_000 and stagnationCounter%5==0:
+                if self.numNeighbors < 5_000 and stagnationCounter%5==0:
                     self.numNeighbors = int(1.1 * self.numNeighbors)
                 if self.mutProb < 0.3 and stagnationCounter > 5:
                     self.mutProb *= 1.02
@@ -707,7 +655,7 @@ class r0948769:
                     self.mutProb = inputMutProb
             else:
                 stagnationCounter = 0
-                if self.numNeighbors > 2000:
+                if self.numNeighbors > 1000:
                     self.numNeighbors = int(self.numNeighbors * 0.75)
                 if self.mutProb > 0.1:
                     self.mutProb *= 0.70
@@ -758,10 +706,10 @@ class r0948769:
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=100, mutProb=0.1, kTournament=4, genLimit=1000, numNeighbors=1000, shapePar=0.5, radius=200)
+    solver = r0948769(popNum=100, mutProb=0.1, kTournament=4, genLimit=1000, numNeighbors=500, shapePar=0.5, radius=150, numCandidates=20)
 
     t0 = time.time()
-    res = solver.optimize("tour500.csv")
+    res = solver.optimize("tour750.csv")
     t1 = time.time()
     print(res[0])
     print('Total RunTime: ', t1 - t0, 's')
@@ -770,7 +718,7 @@ if __name__ == '__main__':
     drawMeanDist = True
     if drawHist:
         plt.figure(figsize=(10, 6))
-        plt.hist(res[1][:, 0], bins=20, edgecolor='black')
+        plt.hist(res[1], bins=20, edgecolor='black')
 
         plt.xlabel("Fitness value")
         plt.ylabel("Number of individuals")
