@@ -635,9 +635,9 @@ class r0948769:
             elif generation == 0:
                 print("first LSO + elim + np.lexsort time = ", time.time() - t0)
 
-            meanObjective = np.mean(fitVals)
+            meanObjective = np.mean(fitVals[fitVals<1e9])
 
-            if fitVals[idxSorted[0]] == 1e9:
+            if fitVals[idxSorted[0]] > 1e9:
                 bestObjective = -1
             else:
                 # Unfeasible individuals have a fitness value of -1, this is mostly for plotting purposes, rather than logical/numerical purposes
@@ -701,15 +701,15 @@ class r0948769:
             dists[k] = distance(bestSolution, population[k])
         print(dists, '\n', 'MEAN DIST: ', np.mean(dists), 'STD DIST: ', np.std(dists))
 
-        return bestObjective, fitVals, meanDistArr
+        return bestObjective, fitVals[fitVals<1e9], meanDistArr
 
 
 __build_hash__ = "447be2744c11fd5d50e5995e5c1801e89fee68b5f22965aecff55f0978405c24"
 if __name__ == '__main__':
-    solver = r0948769(popNum=100, mutProb=0.1, kTournament=4, genLimit=1000, numNeighbors=500, shapePar=0.5, radius=150, numCandidates=20)
+    solver = r0948769(popNum=100, mutProb=0.1, kTournament=4, genLimit=2000, numNeighbors=300, shapePar=0.5, radius=200, numCandidates=50)
 
     t0 = time.time()
-    res = solver.optimize("tour750.csv")
+    res = solver.optimize("tour1000.csv")
     t1 = time.time()
     print(res[0])
     print('Total RunTime: ', t1 - t0, 's')
